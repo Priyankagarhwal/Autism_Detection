@@ -1,84 +1,86 @@
-# Autism Detection Using EEG and M-CHAT
+# Autism Detection Using EEG and M-CHAT (GAM-Net and GAM-Net-M)
 
 ## 📌 Project Overview
 
-This project explores autism spectrum disorder (ASD) classification using EEG-derived statistical features and M-CHAT behavioral questionnaire responses. It combines Graph Neural Networks (GNNs), attention-based Transformer layers, and synthetic data augmentation to investigate multimodal learning.
+This project explores early autism spectrum disorder (ASD) screening using EEG-derived statistical features and M-CHAT behavioural questionnaire responses from the **same child**. It combines a graph neural network over the EEG electrodes, a tokenized M-CHAT branch and a fusion layer, together with class-consistent synthetic data augmentation created only inside each training fold.
 
-The project uses Leave-One-Subject-Out (LOSO) cross-validation to evaluate model predictions on held-out participants.
+The repository contains two versions of the model:
+
+| Notebook | Model | Fusion layer |
+|---|---|---|
+| `GAM_Net_M_Mamba_pipeline.ipynb` | **GAM-Net-M** (main model of the paper) | Bidirectional **Mamba** (selective state space) layers |
+| `Autism_synthetic_pipeline.ipynb` | **GAM-Net** (earlier baseline) | Cross-attention + self-attention |
+
+Both are evaluated with Leave-One-Subject-Out (LOSO) cross-validation on 28 real children, repeated over 10 random seeds.
 
 **Note:** This is an experimental research prototype, not a medical diagnostic tool.
 
-## 🎯 Objectives
+## 📊 Results (28 real children, LOSO, 10 seeds)
 
-- Analyze EEG features for autism-related classification.
-- Combine EEG signals' statistical features with M-CHAT questionnaire responses.
-- Develop a multimodal deep-learning architecture.
-- Explore synthetic data augmentation for model training.
-- Evaluate performance using subject-wise cross-validation.
-- Compare deep learning with traditional machine-learning models.
+| Metric | GAM-Net (attention) | GAM-Net-M (Mamba) |
+|---|---|---|
+| Mean accuracy (%) | 86.4 ± 3.8 | **88.2 ± 2.3** |
+| Mean AUC | 0.915 ± 0.033 | **0.953 ± 0.019** |
+| Ensemble accuracy (%) | 89.3 | 89.3 |
+| Ensemble AUC | 0.954 | **0.979** |
+| Ensemble sensitivity (%) | 93.3 | 86.7 |
+| Ensemble specificity (%) | 84.6 | 92.3 |
+| Trainable parameters | 13,569 | 22,273 |
 
-## 🧠 Model Architecture
+Majority-class baseline: 53.6%. Without synthetic augmentation, GAM-Net-M reached 72.5% mean accuracy.
+Paired Wilcoxon test across the 10 seeds: AUC difference p = 0.027 (significant), accuracy difference p = 0.406 (not significant).
+These are preliminary, internal-validation results on one small dataset.
 
-The main model, `EEGNetGNNFTTransformer`, combines EEG and behavioral data.
+<p align="center">
+  <img src="results/gamnet_m_roc.png" width="45%">
+  <img src="results/gamnet_m_confusion.png" width="45%">
+</p>
 
-1. **EEG Feature Extraction:** Uses coefficient of variation, entropy, and skewness from eight EEG channels.
-2. **Graph Neural Network (GNN):** Learns relationships between EEG channels using an adjacency graph.
-3. **M-CHAT Feature Processing:** Converts 23 questionnaire responses into feature representations.
-4. **Cross-Attention Fusion:** Combines EEG and behavioral information.
-5. **Self-Attention:** Learns relationships among EEG channel representations.
-6. **Classification Layer:** Produces a prediction score for the ASD class.
+<p align="center">
+  <img src="results/compare_seeds.png" width="90%">
+</p>
 
-### Architecture Diagram
+More figures are in the `results/` folder.
+
+## 🧠 GAM-Net-M Architecture
 
 ```text
-EEG Features (8 Channels × 3 Features)
-                  |
-          Feature Projection
-                  |
-          Graph Neural Network
-                  |
-           EEG Representation
-                  |
-                  +------------------+
-                  |                  |
-                  |            M-CHAT Responses
-                  |                  |
-                  |            Feature Tokenizer
-                  |                  |
-                  +---- Cross-Attention
-                           Fusion
-                             |
-                       Self-Attention
-                             |
-                        Mean Pooling
-                             |
-                     Classification Layer
-                             |
-                       Prediction Score
+EEG features (8 channels × 3)          M-CHAT answers (23 yes/no)
+          |                                      |
+   Robust scaling                        Feature tokenizer
+          |                              (one token per question)
+   Brain graph (8 × 8)                           |
+          |                                      |
+   Graph conv × 2                                |
+          |                                      |
+          +----------> Fusion BiMamba <----------+
+                 reads [answers, electrodes] both ways
+                              |
+                       Mixing BiMamba
+                              |
+                  Mean pool + classifier
+                              |
+                 ASD risk score (0 to 1, cut-off 0.5)
 ```
 
-## 📊 Dataset
+1. **EEG features:** coefficient of variation, entropy and skewness of eight EEG channels, scaled with a robust scaler.
+2. **Graph encoder:** each electrode is a node; edge weights come from the Pearson correlation of electrode features; two graph convolution layers.
+3. **M-CHAT tokenizer:** each of the 23 answers becomes a learned 32-dimensional token (FT-Transformer style).
+4. **Fusion BiMamba:** the 23 answer tokens and 8 electrode embeddings are read as one 31-token sequence, forwards and backwards.
+5. **Mixing BiMamba:** lets the 8 fused electrode embeddings share information.
+6. **Classifier:** mean pooling, two small linear layers and a sigmoid give the ASD risk score.
 
-The notebook uses a multimodal dataset containing EEG-derived features and M-CHAT questionnaire responses.
+The Mamba layer is written in plain PyTorch (no `mamba-ssm` library needed), with a state size of 8 and a convolution width of 4.
 
-### EEG Features
+## 📂 Dataset
 
-- Coefficient of Variation
-- Entropy
-- Skewness
+Public dataset: *A Multi-Modal Dataset of EEG Signals and M-CHAT Assessments for Autism Spectrum Disorder Detection*, Peya et al., Mendeley Data, V1 (2025), DOI: [10.17632/4zdf2h8rzw.1](https://doi.org/10.17632/4zdf2h8rzw.1).
 
-### Behavioral Features
+- 28 children (15 ASD, 13 typically developing controls), both modalities from the same children
+- 8 EEG channels × 3 features (CV, entropy, skewness) = 24 values per child
+- 23 M-CHAT answers per child
 
-- 23 M-CHAT questionnaire responses
-
-### Dataset Size
-
-- 28 real children in the current pipeline.
-- Eight EEG channels.
-- Three statistical features per EEG channel.
-- 23 M-CHAT responses per participant.
-
-### Expected Dataset Structure
+The dataset is **not** included in this repository. Download the zip from Mendeley Data. The notebook expects `A_Multi-Modal_Dataset_of_EEG_Signals_and_M-CHAT_As.zip` (it asks you to upload it in Colab) or an extracted folder with this structure:
 
 ```text
 dataset/
@@ -95,144 +97,70 @@ dataset/
             └── CTRL-M-CHAT.csv
 ```
 
-The notebook expects the dataset archive `A_Multi-Modal_Dataset_of_EEG_Signals_and_M-CHAT_As.zip`, or an extracted dataset folder containing the required files.
+## 🔬 Synthetic Data Augmentation (leak-free)
 
-## 🔬 Synthetic Data Augmentation
+- Two real training children of the **same class** are blended; the synthetic sample keeps their label.
+- EEG features: λ·a + (1−λ)·b plus noise of about 5% of the robust spread.
+- M-CHAT answers: each answer is copied from one of the two parents (stays 0 or 1).
+- Five synthetic samples per real training child (27 real + 135 synthetic per fold).
+- Generated **only inside each training fold**; the held-out child is never used.
 
-The project generates synthetic training samples from real participants to explore the effect of data augmentation.
+## 🚀 How to Run
 
-- Two real training participants from the same class are selected.
-- Their EEG features are blended with small random noise.
-- M-CHAT responses are sampled from the corresponding parent responses.
-- Synthetic samples retain their parents' class label.
-- Synthetic data is generated separately within each training fold.
+### Option 1: Google Colab (recommended)
 
-The notebook creates five synthetic samples per real training participant.
+1. Open `GAM_Net_M_Mamba_pipeline.ipynb` in Google Colab (on GitHub, open the file and use *Open in Colab*, or upload it at colab.research.google.com).
+2. Optional: `Runtime > Change runtime type > T4 GPU`.
+3. Run the cells in order. When Cell 2 asks, upload the dataset zip.
+4. Cells 1–5 load the data and the GAM-Net baseline (saved risk scores are used by default, `RUN_BASELINE = False`).
+5. Cells M1–M2 build and train GAM-Net-M over 10 seeds (about 45 minutes). For a quick check, set `SEEDS = [0, 1, 2]` in Cell 5.
+6. Cell M3 compares both models. Cells M4, A and B draw all figures from the saved risk scores in a few seconds, without training.
 
-Synthetic samples do not replace real participants, and their effectiveness requires further validation.
+### Option 2: Local Jupyter
 
-## 🧪 Model Evaluation
+```bash
+pip install -r requirements.txt
+jupyter notebook GAM_Net_M_Mamba_pipeline.ipynb
+```
 
-The project uses **Leave-One-Subject-Out (LOSO) Cross-Validation**.
-
-### Evaluation Process
-
-1. One real participant is held out for testing.
-2. The remaining participants are used for training.
-3. Preprocessing is fitted using the training participants.
-4. Synthetic samples are generated from training data only.
-5. The model predicts the held-out participant.
-6. The process repeats until every real participant has been held out.
-
-The deep-learning model is evaluated across multiple random seeds.
-
-### Evaluation Metrics
-
-- Accuracy
-- ROC-AUC
-- Sensitivity
-- Specificity
-- Mean and standard deviation across seeds
-
-### Baseline Models
-
-The notebook also compares traditional machine-learning approaches:
-
-- Logistic Regression
-- Support Vector Machine (RBF kernel)
-- K-Nearest Neighbours
-- Random Forest
-- Extra Trees
-- Gradient Boosting
-- XGBoost (when available)
-
-## 🛠️ Technologies Used
-
-- Python
-- PyTorch
-- NumPy
-- pandas
-- scikit-learn
-- Matplotlib
-- seaborn
-- joblib
-- XGBoost (optional)
-
-## 🚀 How to Run the Project
-
-### Option 1: Google Colab
-
-1. Upload `Autism_synthetic_pipeline.ipynb` to Google Colab.
-2. Upload the required dataset ZIP when prompted, or place it in the working directory.
-3. Execute the notebook cells in order.
-4. Review the model evaluation and baseline comparison results.
-5. Check the generated output files.
-
-### Option 2: Jupyter Notebook
-
-1. Install Python and Jupyter Notebook.
-2. Install the required Python packages.
-3. Place the dataset ZIP or extracted dataset in the expected location.
-4. Open `Autism_synthetic_pipeline.ipynb`.
-5. Run the cells sequentially.
-
-Some dataset-upload code may require adjustment when running outside Google Colab.
+Put the dataset zip (or the extracted folder) next to the notebook. Two lines are Colab-specific: the `files.upload()` prompt (only used if the dataset is not found) and the `files.download(...)` lines at the end of Cell B, which can be skipped locally. The figures are still saved as PNG files.
 
 ## 📁 Project Structure
 
 ```text
-Autism-Detection/
-├── Autism_synthetic_pipeline.ipynb
-├── README.md
-├── model_comparison.csv
-└── saved_models/
-    ├── asd_model_seed0.pth
-    ├── asd_model_seed1.pth
-    ├── asd_model_seed2.pth
-    ├── asd_model_seed3.pth
-    ├── asd_model_seed4.pth
-    └── eeg_scaler_seed0.joblib
+Autism_Detection/
+├── GAM_Net_M_Mamba_pipeline.ipynb    # GAM-Net-M (Mamba) — main model
+├── Autism_synthetic_pipeline.ipynb   # GAM-Net (attention) — earlier baseline
+├── requirements.txt
+├── results/
+│   ├── gamnet_m_roc.png
+│   ├── gamnet_m_confusion.png
+│   ├── compare_roc.png
+│   ├── compare_seeds.png
+│   └── compare_confusion.png
+└── README.md
 ```
-
-The CSV file and saved model artifacts are generated after running the relevant notebook cells. The scaler directory also contains the remaining saved scalers.
-
-## 💾 Model Outputs
-
-The notebook generates:
-
-- LOSO evaluation results.
-- Baseline model comparison results.
-- `model_comparison.csv`.
-- Trained model checkpoints.
-- EEG feature scalers.
-- Prediction scores and model-ensemble statistics.
-
-The function `predict_new_child(eeg_features_8x3, mchat_23)` produces an experimental score and variation across five saved models.
-
-This output is not a clinically validated probability or diagnosis.
 
 ## ⚠️ Limitations
 
-- The current pipeline contains only 28 real participants.
-- Synthetic data may not represent real-world participant variability.
-- Performance estimates are uncertain because of the small sample size.
-- Independent external validation is required.
-- Further statistical testing and robustness checks are needed.
-- Clinical use would require rigorous validation and appropriate expert oversight.
+- Only 28 real children; one child changes accuracy by 3.6 points.
+- Results are internal validation on one public dataset; external validation is needed.
+- Each electrode is described by only three features.
+- The separate contribution of each modality has not yet been measured.
+- A permutation test is still planned.
 
-## 🔮 Future Improvements
+## 🔮 Future Work
 
-- Evaluate the model on a larger, independent dataset.
-- Add confidence intervals and statistical significance testing.
-- Perform permutation tests and additional robustness checks.
-- Evaluate probability calibration.
-- Compare performance with and without synthetic augmentation.
-- Improve reproducibility and document dataset permissions.
+- Permutation test to confirm the results are not due to chance.
+- EEG-only and M-CHAT-only ablations.
+- Apply GAM-Net-M to raw EEG split into short windows.
+- Validation on children from other hospitals and explanations for clinicians.
 
 ## ⚕️ Disclaimer
 
-This project is intended for educational and research purposes only. It is not intended to diagnose autism, provide medical advice, or replace professional clinical assessment. Do not use its predictions to make medical or screening decisions about individuals.
+This project is intended for educational and research purposes only. It is not intended to diagnose autism, provide medical advice, or replace professional clinical assessment.
 
-## 📄 License
+## 👩‍💻 Authors
 
-Add an appropriate license before distributing or reusing this project. Ensure that the dataset's original license, consent requirements, privacy restrictions, and usage conditions are respected.
+Chhaya Chaudhary, Aparna Kumari, Priyanka Garhwal, Pratishtha Verma
+Department of Computer Engineering, National Institute of Technology Kurukshetra, Haryana, India
